@@ -10,6 +10,9 @@ enum {
     BOOT_RECORD0,
     BOOT_RECORD1,
     BOOT_MARKER,
+    BOOT_APP_HELLO,
+    BOOT_APP_CRASH,
+    BOOT_APP_NOTES,
     BOOT_FILE_COUNT
 };
 typedef struct {

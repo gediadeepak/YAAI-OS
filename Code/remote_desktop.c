@@ -53,6 +53,12 @@ void remote_desktop_poll(const BootInfo *display) {
         if (platform_remote_serial_read() != 'F') return;
         capture(display);
     }
+    remote_desktop_flush();
+}
+
+int remote_desktop_sending(void) { return sent < size; }
+
+void remote_desktop_flush(void) {
     unsigned remaining = size - sent;
     sent += platform_remote_serial_write(frame + sent, remaining < CHUNK ? remaining : CHUNK);
 }

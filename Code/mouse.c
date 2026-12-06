@@ -3,7 +3,10 @@
 
 static int screen_width, screen_height;
 static MouseState state;
-static uint8_t packet[3], packet_size;
+static uint8_t packet[4], packet_size;
+static int wheel_enabled;
+
+void mouse_enable_wheel(int enabled) { wheel_enabled = enabled; packet_size = 0; }
 
 void mouse_reset(int width, int height)
 {
@@ -12,13 +15,14 @@ void mouse_reset(int width, int height)
     state.x = screen_width / 2;
     state.y = screen_height / 2;
     state.buttons = packet_size = 0;
+    state.wheel = wheel_enabled = 0;
 }
 
 int mouse_feed_byte(uint8_t byte, MouseState *event)
 {
     if (!packet_size && !(byte & 8)) return 0;
     packet[packet_size++] = byte;
-    if (packet_size != 3) return 0;
+    if (packet_size != (wheel_enabled ? 4 : 3)) return 0;
     packet_size = 0;
     // The sign is the ninth bit in the flags, not the eighth bit of the delta.
     if (!(packet[0] & 0xc0)) {
@@ -30,6 +34,7 @@ int mouse_feed_byte(uint8_t byte, MouseState *event)
         if (state.y >= screen_height) state.y = screen_height - 1;
     }
     state.buttons = packet[0] & 7;
+    state.wheel = wheel_enabled ? (int)(int8_t)packet[3] : 0;
     *event = state;
     return 1;
 }

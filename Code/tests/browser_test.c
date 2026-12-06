@@ -1,3 +1,4 @@
+#include "../web_image.h"
 #include "../apps.h"
 #include "../edit_keys.h"
 #include "../file_app.h"
@@ -57,7 +58,30 @@ static int equal(const char *a, const char *b) {
         ++i;
     return a[i] == b[i];
 }
+static const unsigned char sample_png[] = {
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0xf4, 0x22, 0x7f, 0x8a, 0x00, 0x00, 0x00,
+    0x11, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xd0,
+    0xc0, 0xf0, 0x9f, 0xe1, 0x3f, 0x00, 0x0e, 0x7d, 0x03, 0x7e, 0xea, 0xf6,
+    0x93, 0xc0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+    0x60, 0x82,
+};
+static const unsigned char sample_gif[] = {
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x02, 0x00, 0x01, 0x00, 0x80, 0x00,
+    0x00, 0xff, 0x00, 0x00, 0x00, 0xff, 0x00, 0x2c, 0x00, 0x00, 0x00, 0x00,
+    0x02, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x04, 0x53, 0x00, 0x3b,
+};
+static WebImage test_image;
 int browser_test(void) {
+    CHECK(web_decode_image(&test_image, (const char *)sample_png, sizeof(sample_png)));
+    CHECK(test_image.width == 2 && test_image.height == 1);
+    CHECK(test_image.rgba[0] == 255 && test_image.rgba[3] == 128);
+    CHECK(test_image.rgba[5] == 255 && test_image.rgba[7] == 255);
+    CHECK(!web_decode_image(&test_image, (const char *)sample_png, 20) && !test_image.width);
+    CHECK(web_decode_image(&test_image, (const char *)sample_gif, sizeof(sample_gif)));
+    CHECK(test_image.width == 2 && test_image.height == 1);
+    CHECK(test_image.rgba[0] == 255 && test_image.rgba[5] == 255);
     used = 0;
     uint8_t root[512], id[16] = {2};
     documents_header(root, 32768, id);
@@ -340,6 +364,26 @@ int browser_test(void) {
     }
     settings_color_mode(appearance);
     CHECK(apps_close(APP_FILES));
+    CHECK(windows_register(&manager, APP_WEB, (GuiRect){100, 80, 400, 300}));
+    CHECK(apps_launch(APP_WEB));
+    CHECK(edit_shortcut('l') == EDIT_ADDRESS);
+    apps_key(APP_WEB, (char)EDIT_ADDRESS);
+    keys(APP_WEB,"http://example.test/");
+    apps_key(APP_WEB, (char)EDIT_HOME);
+    apps_key(APP_WEB, (char)EDIT_DELETE);
+    apps_key(APP_WEB, 'h');
+    apps_key(APP_WEB, (char)EDIT_END);
+    apps_key(APP_WEB, 'x');
+    apps_key(APP_WEB, '\b');
+    for (unsigned mode = 0; mode < 3; ++mode) {
+        settings_color_mode(mode);
+        apps_draw(APP_WEB, &preview, (GuiRect){100, 80, 400, 300});
+        CHECK(canvas_pixels[0] == 0x12345678 && canvas_pixels[640 * 480 + 1] == 0xabcdef01);
+    }
+    settings_color_mode(appearance);
+    CHECK(apps_escape(APP_WEB));
+    CHECK(!apps_escape(APP_WEB));
+    CHECK(apps_close(APP_WEB));
     apps_initialize(0);
     return 0;
 }

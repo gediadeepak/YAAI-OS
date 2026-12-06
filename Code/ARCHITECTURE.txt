@@ -63,8 +63,21 @@ Boot and memory
   boot.c is a shared 64-bit UEFI loader; it supplies the framebuffer, protected
   canvases and UEFI descriptor memory map to the same kernel entry point.
   Both current backends use UEFI's identity-addressable memory environment and
-  keep firmware/loader allocations reserved. New page tables, virtual memory,
-  scheduling, multiprocessing and a generic non-UEFI boot map are future work.
+  keep firmware/loader allocations reserved. The x86-64 usertest demo creates
+  private page tables, enters CPL3 and returns on exit or a contained user fault.
+  The bounded usertest probes run synchronously with interrupts disabled.
+  Four embedded background task slots have private mappings and saved GPR/x87/SSE
+  contexts. PIT IRQ0 preempts a running user task after about 5 ms, then returns
+  to the cooperative desktop loop. taskstart/tasks/kill expose the demonstration.
+  user_elf.c validates a restricted ELF64 segment layout; user_apps.c reads files
+  from YAAIFS (with optional boot-media samples), and run launches a private task.
+  The sample .elf files are built separately and not linked into the kernel.
+  user_services.c provides private file handles and bounded per-task mailboxes;
+  endpoint 0 is a small kernel reply service. notes.elf edits and saves via those
+  calls. user_window.c validates/copies bounded draw frames and posts keyboard,
+  button, pointer and close events via IPC. Notes uses its own window when the
+  desktop is bound, with a Terminal fallback for console-only sessions. SMP, larger app mappings,
+  richer app services and ARM64 user-mode support remain future work. DEVELOPMENT.md documents timer routing, debugging and the AVX restriction.
   ARM64 skips the PC installer and boots a live session. A Samsung port will
   need a different boot adapter and Exynos-specific board/device support.
 

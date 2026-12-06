@@ -33,6 +33,12 @@ int memory_test(const BootInfo *actual_boot)
     CHECK(!memory_free_page(16 * MEMORY_PAGE_SIZE));
     CHECK(!memory_free_page(MEMORY_PAGE_SIZE + 1));
 
+    CHECK(!memory_allocate_contiguous(0) && !memory_allocate_contiguous(4));
+    uint64_t run = memory_allocate_contiguous(3);
+    CHECK(run == MEMORY_PAGE_SIZE && memory_stats().allocated_pages == 3);
+    CHECK(!memory_allocate_contiguous(3));
+    for (unsigned i = 0; i < 3; ++i) CHECK(memory_free_page(run + i * MEMORY_PAGE_SIZE));
+
     uint64_t pages[5];
     for (unsigned index = 0; index < 5; ++index) {
         pages[index] = memory_allocate_page();

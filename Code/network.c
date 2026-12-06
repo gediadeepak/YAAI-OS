@@ -13,7 +13,7 @@ static uint16_t io;
 static volatile Descriptor *receive_ring, *transmit_ring;
 static uint8_t *receive_buffers[8], *transmit_buffers[8], mac[6];
 static unsigned receive_index, transmit_index, phase, ticks, retries, age, lease = 3600;
-static uint32_t ip, offered, server, transaction = 0x59414149;
+static uint32_t subnet = 0xffffff00, gateway, dns_server, ip, offered, server, transaction = 0x59414149;
 static int previous_second = -1;
 static char address_text[16] = "Not configured";
 static const char *status_text = "Network: AMD PCnet adapter not found";
@@ -67,6 +67,9 @@ static int transmit(const uint8_t *packet, unsigned length)
     transmit_index = (transmit_index + 1) & 7;
     csr(0,8); return 1;
 }
+#include "network_dns.inc"
+#include "network_http.inc"
+
 static void discover(int request)
 {
     uint8_t packet[342] = {0};
@@ -98,7 +101,7 @@ static void dhcp(const uint8_t *p, unsigned length)
 {
     if (length < 240 || p[0] != 2 || p[1] != 1 || p[2] != 6 || get32(p + 4) != transaction ||
         !equal(p + 28,mac,6) || get32(p + 236) != 0x63825363) return;
-    unsigned kind = 0, end = 0; uint32_t remote = 0, duration = 3600;
+    unsigned kind = 0, end = 0; uint32_t remote = 0, duration = 3600, mask = 0xffffff00, router = 0, resolver = 0;
     for (unsigned offset = 240; offset < length;) {
         unsigned option = p[offset++];
         if (option == 255) { end = 1; break; }
@@ -108,6 +111,9 @@ static void dhcp(const uint8_t *p, unsigned length)
         if (size > length - offset) return;
         if (option == 53 && size == 1) kind = p[offset];
         if (option == 54 && size == 4) remote = get32(p + offset);
+        if (option == 1 && size == 4) mask = get32(p + offset);
+        if (option == 3 && size >= 4) router = get32(p + offset);
+        if (option == 6 && size >= 4 && size % 4 == 0) resolver = get32(p + offset);
         if (option == 51 && size == 4) duration = get32(p + offset);
         offset += size;
     }
@@ -117,7 +123,7 @@ static void dhcp(const uint8_t *p, unsigned length)
         offered = supplied; server = remote; phase = 2; ticks = retries = 0; discover(1);
     } else if (kind == 5 && phase == 2 && remote == server && supplied == offered && duration >= 60) {
         int address_changed = ip != supplied;
-        ip = supplied; phase = 3; age = 0; lease = duration > 86400 ? 86400 : duration;
+        ip = supplied; subnet = mask; gateway = router; dns_server = dns_ipv4(resolver) ? resolver : 0; phase = 3; age = 0; lease = duration > 86400 ? 86400 : duration;
         address(ip); status_text = "Network: Ethernet / DHCP configured";
         if (address_changed) notification_post("Network connected", address_text);
         serial_write("NETWORK: DHCP address "); serial_write(address_text); serial_write("\r\n");
@@ -129,6 +135,7 @@ static void incoming(const uint8_t *p, unsigned length)
 {
     if (length < 14) return;
     uint8_t reply[1518];
+    if (get16(p + 12) == 0x806) web_arp(p,length);
     if (get16(p + 12) == 0x806 && ip && length >= 42 && get16(p + 14) == 1 &&
         get16(p + 16) == 0x800 && p[18] == 6 && p[19] == 4 && get16(p + 20) == 1 && get32(p + 38) == ip) {
         copy(reply,p,42); copy(reply,p + 6,6); copy(reply + 6,mac,6);
@@ -140,12 +147,16 @@ static void incoming(const uint8_t *p, unsigned length)
     unsigned total = get16(header + 2);
     if (total < 20 || total > length - 14 || total > 1500 || (get16(header + 6) & 0x3fff) || checksum(header,20,0)) return;
     const uint8_t *payload = header + 20;
-    if (header[9] == 17 && total >= 28 && get16(payload) == 67 && get16(payload + 2) == 68) {
+    if (ip && get32(header + 16) == ip && header[9] == 6) web_receive(header,total - 20);
+    if (header[9] == 17 && total >= 28) {
         unsigned udp_length = get16(payload + 4);
         if (udp_length < 8 || udp_length > total - 20) return;
         uint32_t pseudo = get16(header + 12) + get16(header + 14) + get16(header + 16) + get16(header + 18) + 17 + udp_length;
         if (get16(payload + 6) && checksum(payload,udp_length,pseudo)) return;
-        dhcp(payload + 8,udp_length - 8);
+        if (get16(payload) == 67 && get16(payload + 2) == 68)
+            dhcp(payload + 8,udp_length - 8);
+        else if (ip && get32(header + 16) == ip)
+            web_dns_receive(header,udp_length);
     } else if (ip && get32(header + 16) == ip && header[9] == 1 && total >= 28 && payload[0] == 8 && !payload[1] && !checksum(payload,total - 20,0)) {
         copy(reply,p,total + 14); copy(reply,p + 6,6); copy(reply + 6,mac,6);
         put32(reply + 26,ip); copy(reply + 30,header + 12,4);
@@ -216,6 +227,7 @@ void network_poll(void)
         __asm__ volatile("" ::: "memory"); entry->flags = 0x8000;
         receive_index = (receive_index + 1) & 7;
     }
+    web_poll();
     if (phase != 3 && ++ticks >= 200) {
         ticks = 0;
         if (++retries == 8) { phase = 1; retries = 0; status_text = "Network: DHCP waiting / check NAT and cable"; }

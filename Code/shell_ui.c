@@ -1,14 +1,26 @@
 #include "shell_ui.h"
+#include "apps.h"
 #include "edit_keys.h"
 #include "screen.h"
 #include "settings.h"
 static const ShellApp app_list[SHELL_APP_COUNT] = {
-    {6, 9, "Files", "F4", "files folders documents browse storage"},
-    {3, 17, "Notes", "F12", "notes text editor write document"},
-    {2, 3, "Settings", "F2", "settings system preferences appearance display sound time"},
-    {1, 2, "Terminal", "F1", "terminal console command shell"},
-    {5, 15, "Calculator", "F11", "calculator arithmetic numbers maths"},
-    {4, 12, "About", "F5", "about version memory information yaai"}};
+    {6, SHELL_EVERYDAY, 9, "Files", "F4", "files folders documents storage"},
+    {APP_WEB, SHELL_EVERYDAY, SHELL_WEB, "Browser", "", "browser web internet http pages"},
+    {3, SHELL_EVERYDAY, 17, "Notes", "F12", "notes text editor write document create"},
+    {SHELL_ICON_CALENDAR, SHELL_EVERYDAY, SHELL_CALENDAR, "Calendar", "", "calendar date month clock"},
+    {2, SHELL_SYSTEM, 3, "Settings", "F2", "settings system preferences appearance display sound time"},
+    {1, SHELL_UTILITIES, 2, "Terminal", "F1", "terminal console command shell"},
+    {5, SHELL_UTILITIES, 15, "Calculator", "F11", "calculator arithmetic numbers maths"},
+    {4, SHELL_SYSTEM, 12, "About", "F5", "about version memory information yaai"}
+};
+
+static const struct { const char *name; unsigned icon; } categories[] = {
+    {"All apps", SHELL_ICON_APPS},
+    {"Everyday", SHELL_ICON_CALENDAR},
+    {"Create", SHELL_ICON_CREATE},
+    {"Utilities", SHELL_ICON_TOOLS},
+    {"System", 2}
+};
 const ShellApp *shell_app(unsigned i) { return i < SHELL_APP_COUNT ? &app_list[i] : 0; }
 static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 static int matches(const char *s, const char *q) {
@@ -23,12 +35,18 @@ static int matches(const char *s, const char *q) {
     }
     return 0;
 }
+static int app_visible(const ShellLauncher *s, const ShellApp *app) {
+    if (s->query[0]) return matches(app->keywords, s->query) || matches(app->name, s->query);
+    return s->category == SHELL_ALL || s->category == app->category ||
+           (s->category == SHELL_CREATE && app->id == APP_NOTES);
+}
+
 unsigned shell_launcher_count(const ShellLauncher *s) {
     unsigned n = 0;
     if (!s)
         return 0;
     for (unsigned i = 0; i < SHELL_APP_COUNT; ++i)
-        if (matches(app_list[i].keywords, s->query) || matches(app_list[i].name, s->query))
+        if (app_visible(s, &app_list[i]))
             ++n;
     return n;
 }
@@ -36,7 +54,7 @@ const ShellApp *shell_launcher_app(const ShellLauncher *s, unsigned index) {
     if (!s)
         return 0;
     for (unsigned i = 0; i < SHELL_APP_COUNT; ++i)
-        if (matches(app_list[i].keywords, s->query) || matches(app_list[i].name, s->query)) {
+        if (app_visible(s, &app_list[i])) {
             if (!index)
                 return &app_list[i];
             --index;
@@ -45,8 +63,13 @@ const ShellApp *shell_launcher_app(const ShellLauncher *s, unsigned index) {
 }
 void shell_launcher_init(ShellLauncher *s) {
     if (s)
-        *s = (ShellLauncher){0};
+        *s = (ShellLauncher){.category = SHELL_EVERYDAY};
 }
+void shell_launcher_category(ShellLauncher *s, unsigned category) {
+    if (category >= SHELL_CATEGORY_COUNT) return;
+    *s = (ShellLauncher){.category = category};
+}
+
 static void search_changed(ShellLauncher *s) {
     s->selected = shell_launcher_count(s) ? 0 : -1;
     s->select_all = 0;
@@ -57,7 +80,7 @@ int shell_launcher_key(ShellLauncher *s, char key) {
     unsigned k = (unsigned char)key, n = shell_launcher_count(s);
     if (key == 27) {
         if (s->query[0]) {
-            shell_launcher_init(s);
+            shell_launcher_category(s, s->category);
             return 0;
         }
         return SHELL_CLOSE;
@@ -100,8 +123,13 @@ int shell_launcher_key(ShellLauncher *s, char key) {
         s->selected = n ? 0 : -1;
         return 0;
     }
-    if (key == '\t' || k == EDIT_RIGHT || k == EDIT_DOWN || k == EDIT_LEFT || k == EDIT_UP) {
-        int step = k == EDIT_LEFT ? -1 : k == EDIT_UP ? -3 : k == EDIT_DOWN ? 3 : 1, total = (int)n + 2;
+    if (!s->query[0] && (k == EDIT_LEFT || k == EDIT_RIGHT)) {
+        unsigned step = k == EDIT_LEFT ? SHELL_CATEGORY_COUNT - 1 : 1;
+        shell_launcher_category(s, (s->category + step) % SHELL_CATEGORY_COUNT);
+        return 0;
+    }
+    if (key == '\t' || k == EDIT_DOWN || k == EDIT_UP) {
+        int step = k == EDIT_UP ? -1 : 1, total = (int)n + 2;
         if (s->selected < 0)
             s->selected = 0;
         else
@@ -141,27 +169,36 @@ static int inside(GuiRect r, int x, int y) {
     return r.width > 0 && r.height > 0 && x >= r.x && y >= r.y && x < r.x + r.width && y < r.y + r.height;
 }
 static int minimum(int a, int b) { return a < b ? a : b; }
+static int rail_width(GuiRect b) { return minimum(186, b.width / 3); }
+
 GuiRect shell_launcher_bounds(unsigned width, unsigned height, GuiRect dock) {
     (void)height;
-    int w = minimum(560, (int)width - 24), h = minimum(500, dock.y - 24);
-    if (h < 1)
-        h = 1;
-    return (GuiRect){((int)width - w) / 2, dock.y - h - 12, w, h};
+    int w = minimum(690, (int)width - 24), h = minimum(540, dock.y - 24);
+    if (h < 1) h = 1;
+    int left = minimum(dock.x + 12, (int)width - w - 12);
+    if (left < 12) left = 12;
+    return (GuiRect){left, dock.y - h - 12, w, h};
 }
+
 static GuiRect search_rect(GuiRect b) {
-    return (GuiRect){b.x + 24, b.y + (b.height < 440 ? 58 : 76), b.width - 48, b.height < 440 ? 36 : 42};
+    int x = rail_width(b) + 15;
+    return (GuiRect){b.x + x, b.y + 15, b.width - x - 28, 34};
 }
-GuiRect shell_launcher_tile(GuiRect b, unsigned index) {
-    if (index >= SHELL_APP_COUNT)
-        return (GuiRect){0};
-    int compact = b.height < 440, width = (b.width - 64) / 3, top = compact ? 126 : 160,
-        step = compact ? 74 : 112;
-    return (GuiRect){b.x + 24 + (int)(index % 3) * (width + 8), b.y + top + (int)(index / 3) * step, width,
-                     compact ? 68 : 100};
+
+static GuiRect category_rect(GuiRect b, unsigned index) {
+    int step = b.height < 430 ? 38 : 48;
+    return (GuiRect){b.x + 10, b.y + 66 + (int)index * step, rail_width(b) - 20, step - 4};
 }
+
+GuiRect shell_launcher_tile(GuiRect b, unsigned index, unsigned count) {
+    if (index >= count) return (GuiRect){0};
+    int step = minimum(82, (b.height - 105) / (int)count);
+    int x = rail_width(b) + 15;
+    return (GuiRect){b.x + x, b.y + 91 + (int)index * step, b.width - x - 15, step - 6};
+}
+
 static GuiRect power_rect(GuiRect b, int shutdown) {
-    int width = (b.width - 64) / 2;
-    return (GuiRect){b.x + 24 + shutdown * (width + 16), b.y + b.height - 62, width, 42};
+    return (GuiRect){b.x + 10, b.y + b.height - 80 + shutdown * 35, rail_width(b) - 20, 33};
 }
 int shell_launcher_hit(const ShellLauncher *s, GuiRect b, int x, int y) {
     if (!s || !inside(b, x, y))
@@ -169,9 +206,11 @@ int shell_launcher_hit(const ShellLauncher *s, GuiRect b, int x, int y) {
     GuiRect search = search_rect(b);
     if (inside(search, x, y))
         return s->query[0] && x >= search.x + search.width - 32 ? SHELL_CLEAR : SHELL_SEARCH;
+    for (unsigned i = 0; i < SHELL_CATEGORY_COUNT; ++i)
+        if (inside(category_rect(b, i), x, y)) return SHELL_CATEGORY + (int)i;
     unsigned count = shell_launcher_count(s);
     for (unsigned i = 0; i < count; ++i)
-        if (inside(shell_launcher_tile(b, i), x, y)) {
+        if (inside(shell_launcher_tile(b, i, count), x, y)) {
             const ShellApp *app = shell_launcher_app(s, i);
             return app ? app->target : 0;
         }
@@ -260,6 +299,14 @@ void shell_icon(const BootInfo *s, unsigned id, GuiRect box) {
         tile = rgb(s, 171, 125, 56);
         fg = rgb(s, 255, 218, 145);
         break;
+    case SHELL_ICON_WEB:
+    case SHELL_ICON_CALENDAR:
+    case SHELL_ICON_APPS:
+    case SHELL_ICON_CREATE:
+    case SHELL_ICON_TOOLS:
+        tile = p.hover;
+        fg = p.accent;
+        break;
     default:
         tile = p.surface;
         fg = p.text;
@@ -269,7 +316,32 @@ void shell_icon(const BootInfo *s, unsigned id, GuiRect box) {
     rect(&i, 0, 0, 48, 48, 13, tile);
     rect(&i, 1, 1, 46, 17, 12, gui_blend(tile, rgb(s, 255, 255, 255), 24));
     // Keep one consistent 48-unit grid and stroke weight across every symbol.
-    if (id == 0) {
+    if (id == SHELL_ICON_APPS) {
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 2; ++col)
+                rect(&i, 11 + col * 14, 11 + row * 14, 12, 12, 3, fg);
+    } else if (id == SHELL_ICON_CALENDAR) {
+        rect(&i, 8, 12, 32, 28, 5, fg);
+        rect(&i, 11, 22, 26, 15, 2, tile);
+        stroke(&i, 16, 9, 16, 17, 3, fg);
+        stroke(&i, 32, 9, 32, 17, 3, fg);
+        for (int row = 0; row < 2; ++row)
+            for (int col = 0; col < 3; ++col)
+                rect(&i, 15 + col * 7, 25 + row * 6, 4, 3, 1, fg);
+    } else if (id == SHELL_ICON_CREATE) {
+        stroke(&i, 17, 32, 34, 13, 7, fg);
+        rect(&i, 10, 30, 12, 9, 4, fg);
+    } else if (id == SHELL_ICON_TOOLS) {
+        stroke(&i, 13, 35, 34, 13, 5, fg);
+        stroke(&i, 14, 13, 34, 35, 5, fg);
+        rect(&i, 29, 9, 11, 9, 3, fg);
+        rect(&i, 9, 9, 10, 10, 3, fg);
+    } else if (id == SHELL_ICON_WEB) {
+        rect(&i, 9, 9, 30, 30, 15, fg);
+        rect(&i, 12, 12, 24, 24, 12, tile);
+        rect(&i, 11, 22, 26, 3, 1, fg);
+        rect(&i, 22, 11, 3, 26, 1, fg);
+    } else if (id == 0) {
         stroke(&i, 13, 12, 24, 24, 3, fg);
         stroke(&i, 35, 12, 24, 24, 3, fg);
         stroke(&i, 24, 24, 24, 37, 3, fg);
@@ -384,62 +456,92 @@ void shell_tooltip(const BootInfo *s, GuiRect anchor, const char *name) {
     gui_round_rect(s, (GuiRect){b.x + 1, b.y + 1, b.width - 2, b.height - 2}, 8, p.surface, 255);
     text(s, b.x + 13, b.y + 9, name, GUI_SMALL, p.text);
 }
+static int corner_inset(int depth, int radius) {
+    int dy = radius - depth - 1;
+    int x = radius;
+    while (x > 0 && (radius - x + 1) * (radius - x + 1) + dy * dy <= radius * radius)
+        --x;
+    return x;
+}
+
+static void launcher_panel(const BootInfo *s, GuiRect r, ShellPalette p) {
+    enum { CUT = 26, RADIUS = 15 };
+    for (int y = 0; y < r.height; ++y) {
+        int bottom = r.height - y - 1;
+        int left = y < RADIUS ? corner_inset(y, RADIUS) :
+                   bottom < RADIUS ? corner_inset(bottom, RADIUS) : 0;
+        int right = y < CUT ? CUT - y :
+                    bottom < RADIUS ? corner_inset(bottom, RADIUS) : 0;
+        gui_round_rect(s, (GuiRect){r.x + left, r.y + y, r.width - left - right, 1}, 0, p.border, 255);
+        if (y && bottom)
+            gui_round_rect(s, (GuiRect){r.x + left + 1, r.y + y, r.width - left - right - 2, 1},
+                           0, p.background, 255);
+    }
+}
+
 void shell_launcher_draw(const BootInfo *s, const ShellLauncher *state, GuiRect b) {
     ShellPalette p = shell_palette(s);
-    int compact = b.height < 440;
-    gui_shadow(s, b, 22);
-    gui_round_rect(s, b, 22, p.border, 255);
-    gui_round_rect(s, (GuiRect){b.x + 1, b.y + 1, b.width - 2, b.height - 2}, 21, p.background, 255);
-    shell_icon(s, 0, (GuiRect){b.x + 24, b.y + (compact ? 13 : 22), 32, 32});
-    text(s, b.x + 68, b.y + (compact ? 16 : 22), "YAAI", GUI_BODY, p.text);
-    text(s, b.x + 68, b.y + (compact ? 37 : 46), "Your workspace", GUI_SMALL, p.muted);
+    int rail = rail_width(b), edge = b.x + rail;
+    GuiRect panel = {edge - 12, b.y + 6, b.width - rail + 12, b.height - 6};
+    launcher_panel(s, panel, p);
+    GuiRect left = {b.x, b.y, rail, b.height};
+    launcher_panel(s, left, p);
+
+    shell_icon(s, 0, (GuiRect){b.x + 15, b.y + 13, 30, 30});
+    text(s, b.x + 54, b.y + 14, "YAAI OS", GUI_BODY, p.text);
+    gui_line(s, b.x + 14, b.y + 53, edge - 15, b.y + 53, 1, p.border);
+    for (unsigned i = 0; i < SHELL_CATEGORY_COUNT; ++i) {
+        GuiRect r = category_rect(b, i);
+        if (i == state->category && !state->query[0]) {
+            gui_round_rect(s, r, 8, p.hover, 255);
+            gui_round_rect(s, (GuiRect){r.x + 1, r.y + 7, 3, r.height - 14}, 1, p.accent, 255);
+        }
+        shell_icon(s, categories[i].icon, (GuiRect){r.x + 7, r.y + (r.height - 26) / 2, 26, 26});
+        text(s, r.x + 41, r.y + (r.height - 16) / 2, categories[i].name, GUI_SMALL, p.text);
+        int x = r.x + r.width - 13, y = r.y + r.height / 2;
+        gui_line(s, x - 3, y - 4, x + 1, y, 1, p.muted);
+        gui_line(s, x + 1, y, x - 3, y + 4, 1, p.muted);
+    }
+
     GuiRect search = search_rect(b);
-    gui_round_rect(s, search, 10, p.surface, 255);
-    gui_line(s, search.x + 10, search.y + search.height - 1, search.x + search.width - 10,
-             search.y + search.height - 1, 1, p.accent);
+    gui_round_rect(s, search, 8, p.surface, 255);
     if (state->select_all && state->query[0]) {
-        int width = gui_text_width(state->query, GUI_SMALL) + 6;
-        if (width > search.width - 48)
-            width = search.width - 48;
-        gui_round_rect(s, (GuiRect){search.x + 12, search.y + 8, width, 24}, 4, p.hover, 255);
+        int width = minimum(gui_text_width(state->query, GUI_SMALL) + 6, search.width - 52);
+        gui_round_rect(s, (GuiRect){search.x + 28, search.y + 7, width, 20}, 4, p.hover, 255);
     }
-    clipped(s, search.x + 15, search.y + 12, search.width - 50,
-            state->query[0] ? state->query : "Search apps...", GUI_SMALL,
-            state->query[0] ? p.text : p.muted);
-    if (state->query[0])
-        text(s, search.x + search.width - 26, search.y + 12, "x", GUI_SMALL, p.muted);
-    text(s, b.x + 26, b.y + (compact ? 108 : 134), state->query[0] ? "Search results" : "Your apps",
-         GUI_SMALL, p.muted);
+    gui_round_rect(s, (GuiRect){search.x + 11, search.y + 10, 11, 11}, 5, p.muted, 255);
+    gui_round_rect(s, (GuiRect){search.x + 13, search.y + 12, 7, 7}, 3, p.surface, 255);
+    gui_line(s, search.x + 20, search.y + 19, search.x + 24, search.y + 23, 1, p.muted);
+    clipped(s, search.x + 32, search.y + 9, search.width - 58,
+            state->query[0] ? state->query : "Search apps", GUI_SMALL, state->query[0] ? p.text : p.muted);
+    if (state->query[0]) text(s, search.x + search.width - 19, search.y + 9, "x", GUI_SMALL, p.muted);
+
+    text(s, edge + 16, b.y + 55,
+         state->query[0] ? "Search results" : categories[state->category].name, GUI_HEADING, p.text);
     unsigned count = shell_launcher_count(state);
-    if (!count) {
-        text(s, b.x + 32, b.y + (compact ? 168 : 210), "No matching apps", GUI_BODY, p.text);
-    }
+    if (!count) text(s, edge + 17, b.y + 100, "No matching apps", GUI_BODY, p.muted);
     for (unsigned i = 0; i < count; ++i) {
         const ShellApp *app = shell_launcher_app(state, i);
-        GuiRect tile = shell_launcher_tile(b, i);
-        if (state->selected == (int)i)
-            gui_round_rect(s, tile, 13, p.hover, 255);
-        int icon_size = compact ? 34 : 44;
-        shell_icon(s, app->id,
-                   (GuiRect){tile.x + (tile.width - icon_size) / 2, tile.y + (compact ? 5 : 10), icon_size,
-                             icon_size});
-        int width = gui_text_width(app->name, GUI_SMALL);
-        text(s, tile.x + (tile.width - width) / 2, tile.y + (compact ? 47 : 66), app->name, GUI_SMALL,
-             p.text);
-        if (!compact) {
-            width = gui_text_width(app->hint, GUI_SMALL);
-            text(s, tile.x + (tile.width - width) / 2, tile.y + 85, app->hint, GUI_SMALL, p.muted);
-        }
+        GuiRect r = shell_launcher_tile(b, i, count);
+        int selected = state->selected == (int)i;
+        gui_round_rect(s, r, 9, selected ? p.accent : p.border, 255);
+        gui_round_rect(s, (GuiRect){r.x + 1, r.y + 1, r.width - 2, r.height - 2},
+                       8, selected ? p.hover : p.surface, 255);
+        int size = minimum(36, r.height - 5);
+        shell_icon(s, app->id == APP_WEB ? SHELL_ICON_WEB : app->id,
+                   (GuiRect){r.x + 8, r.y + (r.height - size) / 2, size, size});
+        text(s, r.x + 18 + size, r.y + (r.height - 21) / 2, app->name, GUI_BODY, p.text);
+        int hint = gui_text_width(app->hint, GUI_SMALL);
+        text(s, r.x + r.width - 13 - hint, r.y + (r.height - 16) / 2, app->hint, GUI_SMALL, p.muted);
     }
-    if (!compact)
-        text(s, b.x + 26, b.y + b.height - 98, "Type to search  /  Tab to navigate  /  Enter to open",
-             GUI_SMALL, p.muted);
-    gui_line(s, b.x + 24, b.y + b.height - 76, b.x + b.width - 24, b.y + b.height - 76, 1, p.border);
-    const char *names[2] = {"Restart", "Shut down"};
+
+    GuiRect first = power_rect(b, 0);
+    gui_line(s, b.x + 14, first.y - 6, edge - 15, first.y - 6, 1, p.border);
+    const char *names[] = {"Restart", "Shut down"};
     for (unsigned i = 0; i < 2; ++i) {
-        GuiRect button = power_rect(b, (int)i);
-        gui_round_rect(s, button, 10, state->selected == (int)(count + i) ? p.hover : p.surface, 255);
-        shell_icon(s, i ? 7 : 8, (GuiRect){button.x + 10, button.y + 5, 32, 32});
-        text(s, button.x + 54, button.y + 13, names[i], GUI_SMALL, p.text);
+        GuiRect r = power_rect(b, (int)i);
+        if (state->selected == (int)(count + i)) gui_round_rect(s, r, 8, p.hover, 255);
+        shell_icon(s, i ? 7 : 8, (GuiRect){r.x + 7, r.y + 4, 25, 25});
+        text(s, r.x + 41, r.y + 8, names[i], GUI_SMALL, p.text);
     }
 }

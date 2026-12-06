@@ -1,4 +1,6 @@
 #include "../platform.h"
+#include "../../user_process.h"
+void platform_scheduler_tick(void) { user_scheduler_tick(); }
 #include "../uefi_hooks.h"
 #include "../../exceptions.h"
 #include "../../keyboard.h"
@@ -6,6 +8,8 @@
 #include "../../ps2.h"
 #include "../../audio.h"
 #include "../../network.h"
+#include "../../web_tls.h"
+#include "../../remote_desktop.h"
 #include "../../devices.h"
 #include "vbox_pointer.h"
 
@@ -83,8 +87,10 @@ int platform_remote_serial_read(void)
 unsigned platform_remote_serial_write(const uint8_t *bytes, unsigned size)
 {
     unsigned sent = 0;
-    while (sent < size && (port_read(REMOTE_COM + 5) & 0x20))
-        port_write(REMOTE_COM, bytes[sent++]);
+    while (sent < size && (port_read(REMOTE_COM + 5) & 0x20)) {
+        unsigned end = size - sent > 16 ? sent + 16 : size;
+        while (sent < end) port_write(REMOTE_COM, bytes[sent++]);
+    }
     return sent;
 }
 
@@ -93,7 +99,11 @@ void platform_wait_frame(void)
     uint8_t gate = port_read(0x61);
     port_write(0x61,gate & 0xfc); port_write(0x43,0xb0);
     port_write(0x42,29830 & 255); port_write(0x42,29830 >> 8); port_write(0x61,(gate & 0xfc) | 1);
-    for (unsigned timeout = 0; timeout < 1000000; ++timeout) if (port_read(0x61) & 0x20) break;
+    for (unsigned timeout = 0; timeout < 1000000; ++timeout) {
+        if (port_read(0x61) & 0x20) break;
+        // Drain the UART during the frame interval, including while the desktop is idle.
+        if (remote_desktop_sending()) remote_desktop_flush();
+    }
 }
 void platform_uefi_prepare(BootServices *services, BootInfo *boot)
 {
@@ -104,6 +114,7 @@ int platform_input_initialize(unsigned width, unsigned height)
 {
     int keyboard_ready = keyboard_initialize();
     mouse_reset((int)width,(int)height);
+    mouse_enable_wheel(ps2_mouse_wheel());
     vbox_pointer_initialize(width,height); return keyboard_ready || vbox_pointer_available();
 }
 int platform_key_pending(void) { return ps2_keyboard_pending(); }
@@ -114,11 +125,12 @@ int platform_pointer_read(PlatformPointer *event)
     static PlatformPointer previous;
     MouseState mouse;
     PlatformPointer next = previous;
+    next.wheel = 0;
     int relative = mouse_read(&mouse);
-    if (relative) next = (PlatformPointer){mouse.x,mouse.y,mouse.buttons};
+    if (relative) next = (PlatformPointer){mouse.x,mouse.y,mouse.buttons,mouse.wheel};
     int absolute = vbox_pointer_read(&next);
     if (!relative && !absolute) return 0;
-    if (next.x == previous.x && next.y == previous.y && next.buttons == previous.buttons) return 0;
+    if (!next.wheel && next.x == previous.x && next.y == previous.y && next.buttons == previous.buttons) return 0;
     *event = previous = next; return 1;
 }
 int platform_pointer_available(void) { return ps2_mouse_available() || vbox_pointer_available(); }
@@ -127,6 +139,10 @@ const char *platform_input_hint(void) { return "F1 Terminal | F2 System | F3 Dev
 int platform_audio_start(const BootInfo *boot) { return audio_start(boot); }
 int platform_audio_available(void) { return audio_available(); }
 void platform_audio_volume(unsigned percent) { audio_volume(percent); }
+int platform_web_get(uint32_t address, const char *host, uint16_t port, const char *request, unsigned limit) { return network_web_get(address,host,port,request,limit); }
+int platform_web_get_secure(const char *host, uint16_t port, const char *request, unsigned limit) { return web_tls_get(host,port,request,limit); }
+WebResponse platform_web_response(void) { return web_tls_active() ? web_tls_response() : network_web_response(); }
+void platform_web_cancel(void) { web_tls_cancel(); network_web_cancel(); }
 void platform_network_initialize(void) { network_initialize(); }
 void platform_network_poll(void) { network_poll(); }
 const char *platform_network_status(void) { return network_status(); }

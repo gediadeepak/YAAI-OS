@@ -97,6 +97,28 @@ uint64_t memory_allocate_page(void)
     return 0;
 }
 
+uint64_t memory_allocate_contiguous(uint64_t count)
+{
+    if (count == 1) return memory_allocate_page();
+    if (!ready || !count || count > stats.free_pages) return 0;
+    uint64_t run = 0;
+    for (uint64_t page = next_page; page < capacity; ++page) {
+        if (!bit_set(available,page) || bit_set(allocated,page)) {
+            run = 0;
+            continue;
+        }
+        if (++run != count) continue;
+        uint64_t start = page + 1 - count;
+        for (uint64_t i = start; i <= page; ++i)
+            allocated[i / 8] |= (uint8_t)(1u << (i % 8));
+        stats.allocated_pages += count;
+        stats.free_pages -= count;
+        if (start == next_page) next_page = page + 1;
+        return start * MEMORY_PAGE_SIZE;
+    }
+    return 0;
+}
+
 int memory_free_page(uint64_t address)
 {
     if (!ready || address % MEMORY_PAGE_SIZE != 0) return 0;

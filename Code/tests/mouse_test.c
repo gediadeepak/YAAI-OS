@@ -28,5 +28,13 @@ int mouse_test(void)
     CHECK(!mouse_feed_byte(255,&state));
     CHECK(mouse_feed_byte(255,&state));
     CHECK(state.x == 49 && state.y == 0 && state.buttons == 0);
+    mouse_enable_wheel(1);
+    for (int direction = -1; direction <= 1; ++direction) {
+        CHECK(!mouse_feed_byte(8,&state));
+        CHECK(!mouse_feed_byte(0,&state));
+        CHECK(!mouse_feed_byte(0,&state));
+        CHECK(mouse_feed_byte((uint8_t)direction,&state));
+        CHECK(state.wheel == direction && state.x == 49 && state.y == 0);
+    }
     return 0;
 }

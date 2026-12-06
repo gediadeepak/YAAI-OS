@@ -5,10 +5,11 @@
 #include "../setup.h"
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 static uint8_t media[2048][512];
-static unsigned writes, resets, reset_type, fail_flush;
+static unsigned writes, resets, reset_type, fail_flush, syncs, animations, animation_mode, sync_at_animation, animation_at_reset;
 static int read_sector(void *c, uint64_t n, void *p) { (void)c; if (n >= 2048) return 0; for (unsigned i = 0; i < 512; ++i) ((uint8_t *)p)[i] = media[n][i]; return 1; }
 static int write_sector(void *c, uint64_t n, const void *p) { (void)c; if (n >= 2048) return 0; ++writes; for (unsigned i = 0; i < 512; ++i) media[n][i] = ((const uint8_t *)p)[i]; return 1; }
-static int flush(void *c) { (void)c; return !fail_flush; }
+static int flush(void *c) { (void)c; if (fail_flush) return 0; ++syncs; return 1; }
+static void animate(int restart) { ++animations; animation_mode = (unsigned)restart; sync_at_animation = syncs; }
 static void put32(uint8_t *p, uint32_t v) { for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i)); }
 static void checksums(void) { put32(media[1] + 88,setup_crc32(media[2],16384)); put32(media[1] + 16,0); put32(media[1] + 16,setup_crc32(media[1],92)); }
 static void fixture(void)
@@ -22,7 +23,7 @@ static void fixture(void)
     uint8_t id[16] = {1}; documents_header(media[512],1024,id);
     checksums(); writes = fail_flush = 0;
 }
-static void reset(uint32_t type, uint64_t status, uint64_t size, void *data) { if (!status && !size && !data) { ++resets; reset_type = type; } }
+static void reset(uint32_t type, uint64_t status, uint64_t size, void *data) { if (!status && !size && !data) { ++resets; reset_type = type; animation_at_reset = animations; } }
 int volumes_test(void)
 {
     BlockDevice parent = {0,2048,1,read_sector,write_sector,flush}, device;
@@ -36,10 +37,17 @@ int volumes_test(void)
     struct { TableHeader header; UnusedService padding[10]; void (*reset)(uint32_t,uint64_t,uint64_t,void *); } runtime = {0};
     BootInfo boot = {0}; boot.runtime_services = &runtime;
     runtime.header.signature = 0x56524553544e5552ULL; runtime.header.header_size = sizeof(runtime); runtime.reset = reset;
-    resets = 0; power_finish(&boot,1); CHECK(!resets); // A failed flush must prevent power loss.
-    fail_flush = 0; power_finish(&boot,1); CHECK(resets == 1 && reset_type == 0);
-    power_finish(&boot,0); CHECK(resets == 2 && reset_type == 2);
-    runtime.header.signature = 0; power_finish(&boot,0); CHECK(resets == 2);
+    resets = animations = syncs = 0;
+    CHECK(power_finish(&boot,1,animate) && !resets && !animations); // A failed flush must prevent power loss.
+    fail_flush = 0;
+    CHECK(power_finish(&boot,1,animate)); // The mock firmware returns.
+    CHECK(resets == 1 && reset_type == 0 && animations == 1 && animation_mode == 1);
+    CHECK(sync_at_animation == 1 && animation_at_reset == 1);
+    CHECK(power_finish(&boot,0,animate));
+    CHECK(resets == 2 && reset_type == 2 && animations == 2 && animation_mode == 0);
+    CHECK(sync_at_animation == 2 && animation_at_reset == 2);
+    runtime.header.signature = 0;
+    CHECK(power_finish(&boot,0,animate) && resets == 2 && animations == 2 && syncs == 2);
     fixture(); media[1][16] ^= 1; CHECK(documents_partition(&parent,&slice,&device) == -1 && !writes);
     fixture(); media[2][16] ^= 2; CHECK(documents_partition(&parent,&slice,&device) == -1 && !writes);
     fixture(); put32(media[2] + 40,2047); checksums(); CHECK(documents_partition(&parent,&slice,&device) == -1);

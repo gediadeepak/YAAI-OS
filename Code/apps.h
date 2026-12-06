@@ -2,7 +2,7 @@
 #define YAAI_APPS_H
 #include "files.h"
 #include "window_manager.h"
-enum { APP_SETTINGS = 2, APP_NOTES = 3, APP_CALCULATOR = 5, APP_FILES = 6 };
+enum { APP_SETTINGS = 2, APP_NOTES = 3, APP_CALCULATOR = 5, APP_FILES = 6, APP_WEB = 7 };
 typedef struct {
     FileResult (*read)(const char *, void *, unsigned *);
     FileResult (*write)(const char *, const void *, unsigned);
@@ -45,6 +45,9 @@ void apps_click(unsigned id, GuiRect window, int x, int y);
 void apps_pointer(unsigned id, GuiRect window, int x, int y, unsigned buttons);
 int apps_escape(unsigned id);
 extern const AppDefinition notes_application, calculator_application, settings_application, browser_application;
+int web_browser_tick(void);
+int web_browser_scroll(GuiRect window, int x, int y, int wheel);
+extern const AppDefinition web_browser_application;
 void apps_tick(void);
 uint64_t apps_ticks(void);
 int apps_active(void);

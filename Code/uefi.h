@@ -52,7 +52,8 @@ typedef struct {
     UnusedService reserved,register_notify,locate_handle,locate_device_path,install_configuration;
     uint64_t (*load_image)(uint8_t,void *,void *,void *,uint64_t,void **);
     uint64_t (*start_image)(void *,uint64_t *,uint16_t **);
-    UnusedService exit_image,unload_image;
+    UnusedService exit_image;
+    uint64_t (*unload_image)(void *);
     uint64_t (*exit_boot_services)(void *, uint64_t);
     UnusedService monotonic_count;
     uint64_t (*stall)(uint64_t);

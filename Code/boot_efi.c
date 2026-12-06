@@ -1,4 +1,5 @@
 #include "boot_efi.h"
+#include "user_elf.h"
 #include <stddef.h>
 _Static_assert(offsetof(BootServices, load_image) == 200, "UEFI LoadImage offset");
 _Static_assert(offsetof(BootServices, start_image) == 208, "UEFI StartImage offset");
@@ -13,7 +14,8 @@ static const uint64_t child_marker = UINT64_C(0x594141494348494c);
 static const uint16_t *paths[BOOT_FILE_COUNT] = {u"\\EFI\\BOOT\\BOOTX64.EFI", u"\\EFI\\YAAI\\RECOVER.EFI",
                                                  u"\\EFI\\YAAI\\RECOVER.CFG", u"\\EFI\\YAAI\\SLOT0.EFI",
                                                  u"\\EFI\\YAAI\\SLOT1.EFI",   u"\\EFI\\YAAI\\BOOT0.CFG",
-                                                 u"\\EFI\\YAAI\\BOOT1.CFG",   u"\\EFI\\YAAI\\MANAGER.CFG"};
+                                                 u"\\EFI\\YAAI\\BOOT1.CFG",   u"\\EFI\\YAAI\\MANAGER.CFG",
+                                                 u"\\EFI\\YAAI\\HELLO.ELF", u"\\EFI\\YAAI\\CRASH.ELF", u"\\EFI\\YAAI\\NOTES.ELF"};
 static int read_file(void *context, unsigned key, uint8_t **bytes, uint64_t *size) {
     EfiBootStore *c = context;
     File *file = 0;
@@ -23,7 +25,7 @@ static int read_file(void *context, unsigned key, uint8_t **bytes, uint64_t *siz
         return 0;
     int ok = 0;
     if (!file->set_position(file, UINT64_MAX) && !file->get_position(file, size) && *size &&
-        *size <= 32 * 1024 * 1024 && !file->set_position(file, 0) &&
+        *size <= (key >= BOOT_APP_HELLO ? USER_ELF_MAX : 32 * 1024 * 1024) && !file->set_position(file, 0) &&
         !c->services->allocate_pool(2, *size, (void **)bytes)) {
         uint64_t n = *size;
         ok = !file->read(file, &n, *bytes) && n == *size;
@@ -73,6 +75,36 @@ BootStore boot_efi_store(EfiBootStore *c, File *root, BootServices *services) {
     *c = (EfiBootStore){root, services};
     return (BootStore){c, read_file, release, write_file};
 }
+
+void boot_apps_load(void *handle, SystemTable *system, BootInfo *boot) {
+    BootServices *s=system->boot_services;
+    LoadedImage *loaded=0; FileSystem *fs=0; File *root=0;
+    if (s->handle_protocol(handle,&loaded_guid,(void **)&loaded) ||
+        s->handle_protocol(loaded->device,&filesystem_guid,(void **)&fs) || fs->open_volume(fs,&root)) return;
+    EfiBootStore context; BootStore store=boot_efi_store(&context,root,s);
+    static const char *const names[BOOT_APP_COUNT]={"hello.elf","crash.elf","notes.elf"};
+    for (unsigned i=0;i<BOOT_APP_COUNT;++i) {
+        uint8_t *bytes=0; uint64_t size=0; UserElf image;
+        if (!store.read(store.context,BOOT_APP_HELLO+i,&bytes,&size)) continue;
+        if (size<=USER_ELF_MAX && user_elf_decode(bytes,(unsigned)size,&image))
+            boot->apps[i]=(BootApp){names[i],bytes,(unsigned)size};
+        else store.release(store.context,bytes);
+    }
+    root->close(root);
+}
+int boot_apps_copy(File *source, File *target, BootServices *services) {
+    EfiBootStore a,b; BootStore from=boot_efi_store(&a,source,services), to=boot_efi_store(&b,target,services);
+    int ok=1;
+    for (unsigned i=0;i<BOOT_APP_COUNT;++i) {
+        uint8_t *bytes=0; uint64_t size=0; UserElf image;
+        if (!from.read(from.context,BOOT_APP_HELLO+i,&bytes,&size)) { ok=0; continue; }
+        if (size>USER_ELF_MAX || !user_elf_decode(bytes,(unsigned)size,&image) ||
+            !to.write(to.context,BOOT_APP_HELLO+i,bytes,size)) ok=0;
+        from.release(from.context,bytes);
+    }
+    return ok;
+}
+
 static unsigned path_size(const uint8_t *path) {
     for (unsigned offset = 0; offset < 4096;) {
         unsigned n = path[offset + 2] | (unsigned)path[offset + 3] << 8;

@@ -21,6 +21,8 @@ exception_common:
     cli
     cld
     movq %rsp, %rcx
+    testb $3,24(%rsp)
+    jnz user_exception
     // Fatal handlers do not return. Use a separate stack for the C report.
     leaq exception_stack_end(%rip), %rsp
     andq $-16, %rsp
@@ -28,6 +30,14 @@ exception_common:
     call exception_report
 1:  hlt
     jmp 1b
+
+user_exception:
+    fxrstor64 user_kernel_fx(%rip)
+    // The TSS stack has enough room for reporting the fault before restoring the caller.
+    andq $-16,%rsp
+    subq $32,%rsp
+    call user_process_fault
+    jmp user_kernel_return
 
 .section .rdata,"dr"
 .globl exception_entries

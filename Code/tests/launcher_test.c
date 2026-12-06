@@ -14,10 +14,16 @@ static void type(ShellLauncher *s, const char *text) {
 int launcher_test(void) {
     ShellLauncher s;
     shell_launcher_init(&s);
-    CHECK(shell_launcher_count(&s) == 6);
+    CHECK(s.category == SHELL_EVERYDAY && shell_launcher_count(&s) == 4);
+    CHECK(shell_launcher_key(&s, (char)EDIT_RIGHT) == 0 && s.category == SHELL_CREATE);
+    CHECK(shell_launcher_count(&s) == 1 && shell_launcher_key(&s, '\n') == 17);
+    shell_launcher_init(&s);
     CHECK(shell_launcher_key(&s, 's') == 0);
     CHECK(shell_launcher_key(&s, 'r') == 0);
     CHECK(s.query[0] == 's' && s.query[1] == 'r');
+    shell_launcher_init(&s);
+    type(&s, "browser");
+    CHECK(shell_launcher_count(&s) == 1 && shell_launcher_key(&s, '\n') == SHELL_WEB);
     shell_launcher_init(&s);
     type(&s, "SETTINGS");
     CHECK(shell_launcher_count(&s) == 1);
@@ -45,23 +51,25 @@ int launcher_test(void) {
     shell_launcher_key(&s, (char)EDIT_SELECT_ALL);
     shell_launcher_key(&s, '\b');
     CHECK(!s.query[0]);
+    shell_launcher_category(&s, SHELL_ALL);
+    CHECK(shell_launcher_count(&s) == SHELL_APP_COUNT);
     unsigned widths[] = {640, 800, 1920}, heights[] = {480, 600, 1080};
     for (unsigned n = 0; n < 3; ++n) {
         GuiRect dock = {(int)(widths[n] - 472) / 2, (int)heights[n] - 104, 472, 84};
         GuiRect b = shell_launcher_bounds(widths[n], heights[n], dock);
         CHECK(b.x >= 0 && b.y >= 0 && b.x + b.width <= (int)widths[n]);
         CHECK(b.y + b.height < dock.y);
-        for (unsigned i = 0; i < 6; ++i) {
-            GuiRect t = shell_launcher_tile(b, i);
+        for (unsigned i = 0; i < SHELL_APP_COUNT; ++i) {
+            GuiRect t = shell_launcher_tile(b, i, SHELL_APP_COUNT);
             const ShellApp *a = shell_app(i);
-            CHECK(t.y + t.height <= b.y + b.height - 76);
+            CHECK(t.y + t.height < b.y + b.height);
             CHECK(t.x >= b.x && t.x + t.width <= b.x + b.width);
             CHECK(shell_launcher_hit(&s, b, t.x + t.width / 2, t.y + t.height / 2) == a->target);
             shell_launcher_hover(&s, b, t.x + 8, t.y + 8);
             CHECK(s.selected == (int)i);
         }
-        CHECK(shell_launcher_hit(&s, b, b.x + 40, b.y + b.height - 40) == 13);
-        CHECK(shell_launcher_hit(&s, b, b.x + b.width - 40, b.y + b.height - 40) == 14);
+        CHECK(shell_launcher_hit(&s, b, b.x + 40, b.y + b.height - 65) == 13);
+        CHECK(shell_launcher_hit(&s, b, b.x + 40, b.y + b.height - 30) == 14);
         CHECK(shell_launcher_hit(&s, b, -1, -1) == 0);
     }
     CHECK(gui_initialize());

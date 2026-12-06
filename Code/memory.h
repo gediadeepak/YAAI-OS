@@ -17,6 +17,8 @@ typedef struct {
 int memory_initialize(const BootInfo *boot);
 // Uninitialized physical pages. Zero means exhausted. Page zero is reserved.
 uint64_t memory_allocate_page(void);
+// Returns the first address of a contiguous run, or zero if unavailable.
+uint64_t memory_allocate_contiguous(uint64_t count);
 // Rejects unaligned, reserved, out-of-range, and already freed addresses.
 int memory_free_page(uint64_t address);
 MemoryStats memory_stats(void);

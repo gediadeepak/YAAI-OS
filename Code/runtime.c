@@ -1,5 +1,21 @@
 #include <stddef.h>
 
+int memcmp(const void *left, const void *right, size_t size)
+{
+    const unsigned char *a = left, *b = right;
+    for (size_t i = 0; i < size; ++i) {
+        if (a[i] != b[i]) return a[i] - b[i];
+    }
+    return 0;
+}
+
+size_t strlen(const char *text)
+{
+    size_t size = 0;
+    while (text[size]) ++size;
+    return size;
+}
+
 // Freestanding C support routines that the compiler may emit for structure copies.
 void *memcpy(void *destination, const void *source, size_t size)
 {

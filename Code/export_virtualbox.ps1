@@ -13,6 +13,9 @@ New-Item -ItemType Directory -Path $bootDirectory -Force | Out-Null
 
 try {
   Copy-Item "$PSScriptRoot\build\BOOTX64.EFI" "$bootDirectory\BOOTX64.EFI"
+  $appDirectory = Join-Path $stagingDirectory "EFI\YAAI"
+  New-Item -ItemType Directory -Force $appDirectory | Out-Null
+  Copy-Item "$PSScriptRoot\build\apps\hello.elf","$PSScriptRoot\build\apps\crash.elf","$PSScriptRoot\build\apps\notes.elf" $appDirectory
   Copy-Item "$PSScriptRoot\assets\font-licenses.txt" "$stagingDirectory\FONTS.TXT"
   # QEMU creates the FAT filesystem and partition table, then converts it to VDI.
   & 'C:\Program Files\qemu\qemu-img.exe' convert -f raw -O vdi "fat:$stagingDirectory" $diskPath
@@ -26,5 +29,7 @@ try {
 } finally {
   Remove-Item -LiteralPath "$bootDirectory\BOOTX64.EFI" -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath "$stagingDirectory\FONTS.TXT" -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath "$stagingDirectory\EFI\YAAI\hello.elf","$stagingDirectory\EFI\YAAI\crash.elf","$stagingDirectory\EFI\YAAI\notes.elf" -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath "$stagingDirectory\EFI\YAAI" -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $bootDirectory, "$stagingDirectory\EFI", $stagingDirectory -ErrorAction SilentlyContinue
 }

@@ -10,6 +10,9 @@
 #include "brand.h"
 #include "settings.h"
 #include "files.h"
+#if defined(__x86_64__) || defined(_M_X64)
+#include "user_apps.h"
+#endif
 
 uint32_t color(const BootInfo *boot, uint8_t red, uint8_t green, uint8_t blue)
 {
@@ -201,6 +204,9 @@ _Noreturn void kernel_main(const BootInfo *boot)
     platform_storage_initialize(boot);
     settings_initialize(boot);
     files_initialize();
+#if defined(__x86_64__) || defined(_M_X64)
+    user_apps_initialize(boot);
+#endif
     platform_audio_volume(settings_current()->volume);
     draw_splash(boot);
     int playing = platform_audio_start(boot);

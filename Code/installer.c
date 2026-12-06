@@ -5,6 +5,7 @@
 #include "clock.h"
 #include "brand.h"
 #include "boot_efi.h"
+#include "side_install.h"
 
 static const Guid loaded_image_guid = {0x5b1b31a1,0x9562,0x11d2,{0x8e,0x3f,0,0xa0,0xc9,0x69,0x72,0x3b}};
 static const Guid filesystem_guid = {0x964e5b22,0x6459,0x11d2,{0x8e,0x39,0,0xa0,0xc9,0x69,0x72,0x3b}};
@@ -220,6 +221,11 @@ uint64_t installer_run(void *image_handle, SystemTable *system, SetupConfig *con
         root->close(root);
         return 0;
     }
+    if (side_installed(root)) {
+        print("Installed YAAI OS boot entry found. Starting YAAI OS.\n");
+        root->close(root);
+        return 0;
+    }
     int installed=installed_settings(loaded->device,config);
     if(installed>1){
         print("Several installed systems were found. Attach only one system disk before updating.\n");
@@ -244,6 +250,8 @@ uint64_t installer_run(void *image_handle, SystemTable *system, SetupConfig *con
                 if(image)services->free_pool(image);
                 print(boot_update_message(result));print("\n");
                 if(result!=UPDATE_OK&&result!=UPDATE_UNCHANGED){char answer[8];print("Press Enter to return to the menu.\n");input(answer,sizeof(answer));continue;}
+                if(choice==1 && !boot_apps_copy(root,installed_root,services))
+                    print("Some optional sample apps could not be copied. Existing documents are preserved.\n");
                 print("Booting the installed disk. After shutdown, detach the installer VDI.\n");
             }
             uint64_t status=boot_efi_start(system,image_handle,installed_device,installed_root,BOOT_MAIN,0);
@@ -254,8 +262,38 @@ uint64_t installer_run(void *image_handle, SystemTable *system, SetupConfig *con
 
     page("WELCOME / FIRST START");
     print("Install YAAI OS on a blank virtual disk, or try the live system.\n\n"
-          "1  INSTALL YAAI OS\n2  TRY WITHOUT INSTALLING\n");
-    if (choose_number(1, 2) == 2) { root->close(root); return 0; }
+          "1  INSTALL YAAI OS\n2  TRY WITHOUT INSTALLING\n"
+          "3  INSTALL TO A PREPARED YAAI EFI PARTITION (PREVIEW)\n");
+    unsigned choice = (unsigned)choose_number(1, 3);
+    if (choice == 2) { root->close(root); return 0; }
+    if (choice == 3) {
+        page("PREPARED PARTITION INSTALLATION");
+        print("Setup only writes to one dedicated GPT EFI partition marked for YAAI.\n"
+              "The Windows EFI partition and existing boot order are preserved.\n"
+              "This preview boots YAAI from the internal disk. Documents storage is unavailable.\n\n"
+              "Type INSTALL to continue, or anything else to cancel.\n> ");
+        char answer[16]; input(answer,sizeof(answer));
+        if (!equals(answer,"INSTALL")) { root->close(root); return 0; }
+        uint8_t *image = 0;
+        uint64_t size = 0;
+        int result = SIDE_FAILED;
+        if (read_file(root,u"\\EFI\\BOOT\\BOOTX64.EFI",&image,&size)) {
+            result = side_install(system,image_handle,loaded->device,image,size);
+            services->free_pool(image);
+        }
+        root->close(root);
+        if (result == SIDE_READY)
+            print("YAAI boot entry saved. Shut down, remove the installer, and choose YAAI OS in UEFI.\n");
+        else if (result == SIDE_NONE)
+            print("Exactly one eligible YAAI EFI partition is required. No files were written.\n");
+        else if (result == SIDE_BOOT_FAILED)
+            print("YAAI files were written, but the firmware boot entry could not be saved. Retry setup.\n");
+        else
+            print("Setup could not write or validate the YAAI boot file. Check the target volume.\n");
+        print("Press Enter to return to firmware.\n");
+        input(answer,sizeof(answer));
+        return UINT64_C(0x8000000000000015);
+    }
     if (services->handle_protocol(loaded->device, &path_guid, (void **)&source_path) != 0 || !path_length(source_path)) {
         print("Cannot identify the source disk. Press Enter for the live system.\n");
         char answer[8]; input(answer, sizeof(answer)); root->close(root); return 0;

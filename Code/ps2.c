@@ -3,7 +3,7 @@
 
 typedef struct { uint8_t bytes[256], head, tail; } Queue;
 static Queue keyboard_queue, mouse_queue;
-static int initialized, keyboard_ready, mouse_ready;
+static int initialized, keyboard_ready, mouse_ready, wheel;
 
 static uint8_t input(uint16_t port)
 {
@@ -88,11 +88,19 @@ int ps2_initialize(void)
     if (!output(0x64, 0x60) || !output(0x60, (uint8_t)configuration) ||
         !output(0x64, 0xae) || !output(0x64, 0xa8)) return 0;
     keyboard_ready = command(0, 0xf5) && command(0, 0xf0) && command(0, 2) && command(0, 0xf4);
-    // Defaults select the standard three-byte packet format, then enable streaming.
-    mouse_ready = command(1, 0xf6) && command(1, 0xf4);
+    mouse_ready = command(1, 0xf6);
+    if (mouse_ready && command(1, 0xf3) && command(1, 200) &&
+        command(1, 0xf3) && command(1, 100) && command(1, 0xf3) &&
+        command(1, 80) && command(1, 0xf2)) {
+        wheel = response(1) == 3;
+    }
+    // Return to a known packet format if wheel negotiation failed.
+    if (mouse_ready && !wheel) mouse_ready = command(1, 0xf6);
+    if (mouse_ready) mouse_ready = command(1, 0xf4);
     return keyboard_ready;
 }
 
+int ps2_mouse_wheel(void) { return mouse_ready && wheel; }
 int ps2_mouse_available(void) { return mouse_ready; }
 int ps2_keyboard_byte(void) { return take(&keyboard_queue); }
 int ps2_mouse_byte(void) { return take(&mouse_queue); }

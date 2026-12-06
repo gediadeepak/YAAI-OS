@@ -22,7 +22,8 @@ enum {
     EDIT_REPLACE,
     EDIT_PREVIOUS_MATCH,
     EDIT_REPLACE_ONE,
-    EDIT_REPLACE_ALL
+    EDIT_REPLACE_ALL,
+    EDIT_ADDRESS
 };
 static inline unsigned edit_shortcut(char letter) {
     if (letter >= 'A' && letter <= 'Z')
@@ -36,6 +37,7 @@ static inline unsigned edit_shortcut(char letter) {
            : letter == 's' ? EDIT_SAVE
            : letter == 'f' ? EDIT_FIND
            : letter == 'h' ? EDIT_REPLACE
+           : letter == 'l' ? EDIT_ADDRESS
            : letter == 'r' ? EDIT_REPLACE_ONE
                            : 0;
 }

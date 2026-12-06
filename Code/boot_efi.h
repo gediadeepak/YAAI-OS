@@ -2,6 +2,9 @@
 #define YAAI_BOOT_EFI_H
 #include "boot_update.h"
 #include "uefi.h"
+#include "boot_info.h"
+void boot_apps_load(void *image_handle, SystemTable *system, BootInfo *boot);
+int boot_apps_copy(File *source, File *target, BootServices *services);
 typedef struct {
     File *root;
     BootServices *services;

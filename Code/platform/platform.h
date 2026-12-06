@@ -4,7 +4,7 @@
 #include "../clock.h"
 
 // The shared kernel calls this contract; exactly one backend is linked per build.
-typedef struct { int x, y; uint8_t buttons; } PlatformPointer;
+typedef struct { int x, y; uint8_t buttons; int wheel; } PlatformPointer;
 typedef struct { int supported, present, charging, online, percent; } PlatformPower;
 const char *platform_name(void);
 void platform_storage_initialize(const BootInfo *boot);
@@ -12,6 +12,7 @@ void platform_exceptions_initialize(void);
 void platform_disable_interrupts(void);
 _Noreturn void platform_halt(void);
 void platform_idle(void);
+void platform_scheduler_tick(void);
 void platform_serial_write(const char *text);
 int platform_serial_console_available(void);
 char platform_serial_console_read(void);

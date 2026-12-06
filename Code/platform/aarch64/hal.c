@@ -1,4 +1,6 @@
 #include "../platform.h"
+void platform_scheduler_tick(void) {}
+#include "../../web_network.h"
 #include "../uefi_hooks.h"
 #include "virtio_input.h"
 #include "../../input_events.h"
@@ -97,6 +99,12 @@ void platform_audio_volume(unsigned percent) { (void)percent; }
 int platform_remote_serial_initialize(void) { return 0; }
 int platform_remote_serial_read(void) { return -1; }
 unsigned platform_remote_serial_write(const uint8_t *bytes, unsigned size) { (void)bytes; (void)size; return 0; }
+int platform_web_get(uint32_t address, const char *host, uint16_t port, const char *request, unsigned limit) { (void)address; (void)host; (void)port; (void)request; (void)limit; return 0; }
+int platform_web_get_secure(const char *host, uint16_t port, const char *request, unsigned limit) {
+    (void)host; (void)port; (void)request; (void)limit; return 0;
+}
+WebResponse platform_web_response(void) { return (WebResponse){0}; }
+void platform_web_cancel(void) {}
 void platform_network_initialize(void) {}
 void platform_network_poll(void) {}
 const char *platform_network_status(void) { return "Network: ARM64 driver not implemented"; }

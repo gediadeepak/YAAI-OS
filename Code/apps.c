@@ -1,16 +1,26 @@
 #include "apps.h"
 #include "file_app.h"
+#if defined(__x86_64__) || defined(_M_X64)
+#include "user_window.h"
+#endif
 void file_app_bind(const AppServices *services);
 static WindowManager *windows;
 static const AppDefinition *definitions[] = {&notes_application, &calculator_application,
-                                             &settings_application, &browser_application};
+                                             &settings_application, &browser_application, &web_browser_application};
 static const AppFiles file_services = {files_read,           files_write,   files_read_id, files_write_at,
                                        files_list_directory, files_entry,   files_resolve, files_path,
                                        files_usage,          files_mkdir,   files_rename,  files_move,
                                        files_trash,          files_restore, files_remove};
 static const AppServices services = {&file_services};
-void apps_initialize(WindowManager *manager) { windows = manager; }
+void apps_initialize(WindowManager *manager) { windows = manager;
+#if defined(__x86_64__) || defined(_M_X64)
+    user_windows_bind(manager);
+#endif
+}
 const AppDefinition *apps_find(unsigned id) {
+#if defined(__x86_64__) || defined(_M_X64)
+    if(id>=USER_WINDOW_FIRST)return user_window_definition(id);
+#endif
     for (unsigned i = 0; i < sizeof(definitions) / sizeof(definitions[0]); ++i)
         if (definitions[i]->id == id)
             return definitions[i];

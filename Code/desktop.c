@@ -15,6 +15,9 @@
 #include "file_browser.h"
 #include "power.h"
 #include "apps.h"
+#if defined(__x86_64__) || defined(_M_X64)
+#include "user_window.h"
+#endif
 #include "desktop_keys.h"
 #include "settings_app.h"
 #include "shell_ui.h"
@@ -38,7 +41,23 @@ static WindowManager wm;
 #define active_window wm.active
 #define visible wm.visible
 #define order wm.order
-static Rect dock, brand_button, terminal_button, system_button, files_button, calculator_button, about_button, notes_button, clock_panel, menu;
+static Rect dock, clock_panel, menu;
+static const struct { int target, window; unsigned icon; const char *name; } dock_items[] = {
+    {1, 0, 0, "Apps (F10)"},
+    {9, APP_FILES, APP_FILES, "Files"},
+    {SHELL_WEB, APP_WEB, SHELL_ICON_WEB, "YAAI Browser"},
+    {17, APP_NOTES, APP_NOTES, "Notes"},
+    {3, APP_SETTINGS, APP_SETTINGS, "Settings"},
+    {2, 1, 1, "Terminal"},
+    {15, APP_CALCULATOR, APP_CALCULATOR, "Calculator"},
+    {12, 4, 4, "About YAAI OS"}
+};
+enum { DOCK_COUNT = sizeof(dock_items) / sizeof(dock_items[0]), DOCK_WIDTH = 80 + (DOCK_COUNT - 1) * 64 + 8 };
+
+static Rect dock_button(unsigned index)
+{
+    return (Rect){dock.x + (index ? 80 + (int)(index - 1) * 64 : 12), dock.y + 10, 56, 56};
+}
 static PlatformPointer pointer;
 static ShellLauncher launcher;
 static uint64_t hover_since;
@@ -275,26 +294,40 @@ static void draw_dock(void)
     gui_shadow(&canvas,dock,24);
     gui_round_rect(&canvas,dock,24,p.border,255);
     gui_round_rect(&canvas,(Rect){dock.x+1,dock.y+1,dock.width-2,dock.height-2},23,p.background,250);
-    Rect buttons[7]={brand_button,files_button,notes_button,system_button,terminal_button,calculator_button,about_button};
-    const int targets[7]={1,9,17,3,2,15,12}, ids[7]={0,6,3,2,1,5,4};
-    const char *names[7]={"Apps (F10)","Files","Notes","Settings","Terminal","Calculator","About YAAI OS"};
     gui_line(&canvas,dock.x+74,dock.y+20,dock.x+74,dock.y+58,1,p.border);
-    for(int i=0;i<7;++i) {
-        int selected=i?active_window==ids[i]:menu_open;
-        if(hovered==targets[i]||selected)gui_round_rect(&canvas,buttons[i],15,p.hover,255);
-        shell_icon(&canvas,(unsigned)ids[i],(Rect){buttons[i].x+6,buttons[i].y+6,44,44});
-        if(i&&wm.opened[ids[i]]) {
-            int w=selected?18:4;
-            gui_round_rect(&canvas,(Rect){buttons[i].x+(56-w)/2,dock.y+73,w,3},1,selected?p.accent:p.muted,255);
+    for (unsigned i = 0; i < DOCK_COUNT; ++i) {
+        Rect button = dock_button(i);
+        int id = dock_items[i].window, target = dock_items[i].target;
+        int selected = id ? active_window == id : menu_open;
+        int minimized = id && wm.opened[id] && !visible[id];
+        if (hovered == target || selected) gui_round_rect(&canvas,button,15,p.hover,255);
+        shell_icon(&canvas,dock_items[i].icon,(Rect){button.x+6,button.y+6,44,44});
+        if (id && wm.opened[id]) {
+            int width = selected ? 18 : minimized ? 10 : 4;
+            gui_round_rect(&canvas,(Rect){button.x+(56-width)/2,dock.y+73,width,3},1,
+                           selected || minimized ? p.accent : p.muted,255);
         }
-        if(!quick_open&&!menu_open&&!context_open&&!power_dialog&&hovered==targets[i]&&apps_ticks()-hover_since>=12)
-            shell_tooltip(&canvas,buttons[i],names[i]);
+        if (!quick_open && !menu_open && !context_open && !power_dialog && hovered == target &&
+            apps_ticks() - hover_since >= 12) {
+            char title[40];
+            const char *name = dock_items[i].name;
+            if (minimized) {
+                const char *prefix = "Restore ";
+                unsigned used = 0;
+                while (*prefix) title[used++] = *prefix++;
+                while (*name && used + 1 < sizeof(title)) title[used++] = *name++;
+                title[used] = 0;
+                name = title;
+            }
+            shell_tooltip(&canvas,button,name);
+        }
     }
 }
+
 static void chrome(int id, Rect window, const char *title)
 {
     int maximized=wm.layout[id]==WINDOW_MAXIMIZED;
-    int settings_style=(id==APP_SETTINGS||id==APP_FILES)&&!settings_dark();
+    int settings_style=(id==APP_SETTINGS||id==APP_FILES||id==APP_WEB)&&!settings_dark();
     uint32_t controls=settings_style?rgb(80,96,114):rgb(170,196,215);
     if(!maximized)gui_shadow(&canvas,window,20);
     gui_round_rect(&canvas,window,maximized?0:20,settings_style?rgb(204,214,226):rgb(61,81,103),220);
@@ -389,17 +422,54 @@ static void scene(void)
         centered(confirm,confirm.y + 11,power_dialog == 2 ? "Restart" : "Shut down",GUI_SMALL,palette.text);
     }
 }
+static void animate_power(int restart)
+{
+    enum { DOTS = 12, FRAMES = 28 };
+    static const int offsets[DOTS][2] = {
+        {0,-24}, {12,-21}, {21,-12}, {24,0}, {21,12}, {12,21},
+        {0,24}, {-12,21}, {-21,12}, {-24,0}, {-21,-12}, {-12,-21}
+    };
+    ShellPalette palette = shell_palette(&canvas);
+    int x = (int)canvas.width / 2, y = (int)canvas.height / 2;
+    Rect screen = {0,0,(int)canvas.width,(int)canvas.height};
+    Rect spinner = {x - 30,y + 27,60,60};
+    const char *title = restart ? "Restarting YAAI OS" : "Shutting down YAAI OS";
+    serial_write("POWER: animation started\r\n");
+
+    gui_round_rect(&canvas,screen,0,palette.background,255);
+    shell_icon(&canvas,0,(Rect){x - 32,y - 94,64,64});
+    centered(screen,y - 14,title,GUI_HEADING,palette.text);
+    for (unsigned frame = 0; frame < FRAMES; ++frame) {
+        gui_round_rect(&canvas,spinner,0,palette.background,255);
+        unsigned head = frame / 2;
+        unsigned fade = frame < 4 ? 64 * (frame + 1) - 1 : frame >= 24 ? 64 * (FRAMES - frame) - 1 : 255;
+        for (unsigned i = 0; i < DOTS; ++i) {
+            unsigned distance = (head + 2 * DOTS - i) % DOTS;
+            unsigned alpha = distance < 5 ? 255 - distance * 44 : 40;
+            int size = distance < 2 ? 8 : 6;
+            int dx = x + offsets[i][0] - size / 2;
+            int dy = y + 57 + offsets[i][1] - size / 2;
+            gui_round_rect(&canvas,(Rect){dx,dy,size,size},size / 2,palette.accent,alpha * fade / 255);
+        }
+        present(frame ? spinner : screen);
+        platform_scheduler_tick();
+        remote_desktop_poll(display);
+        screen_wait_frame();
+    }
+    serial_write("POWER: animation finished\r\n");
+}
+
 static void confirm_power(void)
 {
     if (!file_app_save_pending()) power_error = "Save failed. Cancel and check Notes.";
-    else power_error = power_finish(display,power_dialog == 2);
+    else power_error = power_finish(display,power_dialog == 2,animate_power);
     scene_dirty = 1;
 }
 
 static void open_window(int window)
 {
     close_quick();
-    if(apps_find((unsigned)window))apps_launch((unsigned)window);
+    if(!wm.opened[window] && apps_find((unsigned)window))apps_launch((unsigned)window);
     else windows_open(&wm,(unsigned)window);
     const AppDefinition *opened=apps_find((unsigned)window);
     if(opened&&(wm.rect[window].width<opened->min_width||wm.rect[window].height<opened->min_height))arrange_window(window,WINDOW_MAXIMIZED);
@@ -412,7 +482,7 @@ static void open_window(int window)
         terminal_started = 1;
     }
     scene_dirty = 1;
-    serial_write(window == 1 ? "DESKTOP: Terminal opened\r\n" : window == 2 ? "DESKTOP: Settings opened\r\n" : window == APP_FILES ? "DESKTOP: Files opened\r\n" : window == APP_NOTES ? "DESKTOP: Notes opened\r\n" : window == APP_CALCULATOR ? "DESKTOP: Calculator opened\r\n" : "DESKTOP: About opened\r\n");
+    serial_write(window == 1 ? "DESKTOP: Terminal opened\r\n" : window == 2 ? "DESKTOP: Settings opened\r\n" : window == APP_FILES ? "DESKTOP: Files opened\r\n" : window == APP_NOTES ? "DESKTOP: Notes opened\r\n" : window == APP_CALCULATOR ? "DESKTOP: Calculator opened\r\n" : window == APP_WEB ? "DESKTOP: Browser opened\r\n" : "DESKTOP: About opened\r\n");
 }
 
 static int target_at(int x, int y)
@@ -433,13 +503,8 @@ static int target_at(int x, int y)
     if(!fullscreen_window()) {
     if (inside(clock_panel,x,y)) return 49;
     if (inside(notification_bell,x,y)) return 50;
-    if (inside(brand_button,x,y)) return 1;
-    if (inside(terminal_button,x,y)) return 2;
-    if (inside(system_button,x,y)) return 3;
-    if (inside(files_button,x,y)) return 9;
-    if (inside(calculator_button,x,y)) return 15;
-    if (inside(about_button,x,y)) return 12;
-    if (inside(notes_button,x,y)) return 17;
+    for (unsigned i = 0; i < DOCK_COUNT; ++i)
+        if (inside(dock_button(i),x,y)) return dock_items[i].target;
     }
     for (int pass = (int)wm.count-1; pass >= 0; --pass) {
         int id = order[pass];
@@ -456,11 +521,15 @@ static int target_at(int x, int y)
     return 0;
 }
 
+static void toggle_quick(void);
+
 static void activate_shell_target(int target)
 {
     close_quick();menu_open=context_open=0;scene_dirty=1;
     if(target==2)open_window(1);
-    else if(target==3){settings_app_select(6);open_window(2);}
+    else if(target==3){if(!wm.opened[APP_SETTINGS])settings_app_select(6);open_window(APP_SETTINGS);}
+    else if(target==SHELL_WEB)open_window(APP_WEB);
+    else if(target==SHELL_CALENDAR)toggle_quick();
     else if(target==SHELL_DEVICES){settings_app_select(5);open_window(2);}
     else if(target==9)open_window(APP_FILES);
     else if(target==17)open_window(APP_NOTES);
@@ -519,7 +588,10 @@ static void click(int x, int y)
         return;
     }
     if(menu_open&&inside(menu,x,y)) {
-        if(target==SHELL_CLEAR){shell_launcher_init(&launcher);scene_dirty=1;}
+        if(target==SHELL_CLEAR){shell_launcher_category(&launcher,launcher.category);scene_dirty=1;}
+        else if(target>=SHELL_CATEGORY&&target<SHELL_CATEGORY+SHELL_CATEGORY_COUNT){
+            shell_launcher_category(&launcher,(unsigned)(target-SHELL_CATEGORY));scene_dirty=1;
+        }
         else if(target&&target!=SHELL_SEARCH)activate_shell_target(target);
         return;
     }
@@ -592,17 +664,12 @@ _Noreturn void desktop_run(const BootInfo *boot)
     files_window.x = (width - files_window.width) / 2;
     about_window = (Rect){(width - 580) / 2,window_top,580,minimum(390,maximum_height)};
     calculator_window=(Rect){(width-400)/2,window_top,400,minimum(540,maximum_height)};
-    for(unsigned id=1;id<=6;++id)windows_register(&wm,id,wm.rect[id]);
+    wm.rect[APP_WEB] = files_window;
+    for(unsigned id=8;id<WINDOW_LIMIT;++id)wm.rect[id]=notes_window;
+    for(unsigned id=1;id<WINDOW_LIMIT;++id)windows_register(&wm,id,wm.rect[id]);
     apps_initialize(&wm);
     work_area=(Rect){12,96,width-24,height-204};
-    dock=(Rect){(width-472)/2,height-104,472,84};
-    brand_button=(Rect){dock.x+12,dock.y+10,56,56};
-    files_button=(Rect){dock.x+80,dock.y+10,56,56};
-    notes_button=(Rect){dock.x+144,dock.y+10,56,56};
-    system_button=(Rect){dock.x+208,dock.y+10,56,56};
-    terminal_button=(Rect){dock.x+272,dock.y+10,56,56};
-    calculator_button=(Rect){dock.x+336,dock.y+10,56,56};
-    about_button=(Rect){dock.x+400,dock.y+10,56,56};
+    dock=(Rect){(width-DOCK_WIDTH)/2,height-104,DOCK_WIDTH,84};
     clock_panel=(Rect){width-254,24,226,64};
     notification_bell = (Rect){clock_panel.x - 60, 30, 48, 52};
     widget_bar = (Rect){clock_panel.x, 100, clock_panel.width, dock.y - 112};
@@ -618,7 +685,7 @@ _Noreturn void desktop_run(const BootInfo *boot)
     }
 
     create_wallpaper();
-    pointer = (PlatformPointer){width / 2,height / 2,0};
+    pointer = (PlatformPointer){width / 2,height / 2,0,0};
     refresh_clock(); scene(); present((Rect){0,0,width,height}); draw_pointer();
     serial_write(platform_pointer_available() ? "DESKTOP: modern UI ready / pointer enabled\r\n" : "DESKTOP: modern UI ready / keyboard shortcuts\r\n");
     unsigned ticks = 0;
@@ -630,14 +697,18 @@ _Noreturn void desktop_run(const BootInfo *boot)
         if(last_zone!=settings_current()->zone){last_zone=settings_current()->zone;refresh_clock();scene_dirty=1;}
         if(last_color!=settings_current()->color_mode){last_color=settings_current()->color_mode;scene_dirty=1;}
         apps_tick();
+#if defined(__x86_64__) || defined(_M_X64)
+        if(user_windows_tick())scene_dirty=1;
+#endif
         if (file_app_tick()) scene_dirty = 1;
         if (notification_tick()) {
             if (notifications_open) notification_mark_read();
             scene_dirty = 1;
         }
         platform_network_poll();
+        if (web_browser_tick()) scene_dirty = 1;
         PlatformPointer old_pointer = pointer;
-        int terminal_dirty = 0, clock_dirty = 0;
+        int terminal_dirty = shell_poll(), clock_dirty = 0;
         for (unsigned count = 0; count < 64 && platform_key_pending(); ++count) {
             char key = platform_key_read();
             if (power_dialog) {
@@ -673,8 +744,12 @@ _Noreturn void desktop_run(const BootInfo *boot)
                 else if(action)activate_shell_target(action);
                 scene_dirty=1;continue;
             }
+            if(active_window==1 && shell_app_active() &&
+               (key==6||key==27||key=='\n'||key=='\b'||(key>=32&&key<=126))) {
+                shell_key(key);terminal_dirty=1;continue;
+            }
             if (key == 1) open_window(1);
-            else if (key == 2) { settings_app_select(6); open_window(2); }
+            else if (key == 2) { if (!wm.opened[APP_SETTINGS]) settings_app_select(6); open_window(APP_SETTINGS); }
             else if (key == 3) { settings_app_select(5); open_window(2); }
             else if (key == 4) open_window(APP_FILES);
             else if (key == 30) open_window(APP_NOTES);
@@ -695,6 +770,10 @@ _Noreturn void desktop_run(const BootInfo *boot)
         PlatformPointer event;
         for (unsigned count = 0; count < 64 && platform_pointer_read(&event); ++count) {
             int popup_pointer=quick_open || notifications_open;
+            if (event.wheel && !popup_pointer && !menu_open && !context_open && !power_dialog &&
+                active_window == APP_WEB && target_at(event.x,event.y) / 100 == APP_WEB &&
+                web_browser_scroll(*window_rect(APP_WEB),event.x,event.y,event.wheel))
+                scene_dirty = 1;
             if (!notifications_open && !quick_open && !menu_open && !power_dialog && (event.buttons & 2) && !(pointer.buttons & 2) && target_at(event.x,event.y) < 100) {
                 context_menu = (Rect){minimum(event.x,width - 258),minimum(event.y,height - 194),250,192};
                 context_open = 1; menu_open = 0; scene_dirty = 1;
@@ -756,6 +835,7 @@ _Noreturn void desktop_run(const BootInfo *boot)
             }
             draw_pointer();
         }
+        platform_scheduler_tick();
         remote_desktop_poll(display);
         screen_wait_frame();
     }

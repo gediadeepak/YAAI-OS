@@ -16,7 +16,7 @@ void input_events_initialize(unsigned w, unsigned h)
     height = h && h <= INT_MAX ? (int)h : 1;
     key_head = key_tail = pointer_head = pointer_tail = shifts = caps = controls = alts = 0;
     changed = dropped = 0;
-    pointer = (PlatformPointer){width / 2,height / 2,0};
+    pointer = (PlatformPointer){width / 2,height / 2,0,0};
     axis_min[0] = axis_min[1] = 0; axis_max[0] = axis_max[1] = 32767;
 }
 void input_events_absolute_range(unsigned axis, int32_t minimum, int32_t maximum)

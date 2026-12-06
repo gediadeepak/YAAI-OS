@@ -1,7 +1,7 @@
 #ifndef YAAI_WINDOW_MANAGER_H
 #define YAAI_WINDOW_MANAGER_H
 #include "gui.h"
-enum { WINDOW_LIMIT = 8 };
+enum { WINDOW_LIMIT = 12 };
 enum { WINDOW_NORMAL, WINDOW_MAXIMIZED, WINDOW_LEFT, WINDOW_RIGHT };
 typedef struct {
     GuiRect rect[WINDOW_LIMIT], restore[WINDOW_LIMIT];

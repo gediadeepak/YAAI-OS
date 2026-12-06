@@ -27,6 +27,9 @@ uint64_t efi_main(void *image_handle, SystemTable *system)
     if (setup_status != 0) return setup_status;
     #endif
     BootServices *services = system->boot_services;
+#if defined(__x86_64__) || defined(_M_X64)
+    boot_apps_load(image_handle,system,&boot);
+#endif
     GraphicsOutput *graphics = 0;
     uint64_t status = services->locate_protocol(&graphics_guid, 0, (void **)&graphics);
     if (status != 0 || !graphics || !graphics->mode || !graphics->mode->info) {
